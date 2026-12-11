@@ -107,6 +107,7 @@ form{display:grid;gap:12px;margin-top:16px}
 label{font-size:14px;font-weight:600;display:grid;gap:5px}
 input,select{min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px}
 .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+[hidden]{display:none!important}
 .hint{font-size:13px;color:var(--mute);margin:0}
 </style>
 <div class="scrim" id="scrim"></div>
@@ -117,8 +118,12 @@ input,select{min-height:44px;padding:8px 12px;border:1px solid var(--line);borde
     <form id="form">
       <label>내 이름<input id="fName" maxlength="20" required placeholder="예: 민지" autocomplete="nickname"></label>
       <div class="row">
-        <label>안 되는 시간<select id="fSlot"><option>하루 종일</option><option>오전</option><option>오후</option><option>저녁</option></select></label>
+        <label>안 되는 시간<select id="fSlot"><option>하루 종일</option><option>오전</option><option>오후</option><option>저녁</option><option value="custom">직접 입력</option></select></label>
         <label>사유 (선택)<input id="fNote" maxlength="60" placeholder="예: 출장"></label>
+      </div>
+      <div class="row" id="timeRow" hidden>
+        <label>시작 시간<input type="time" id="fFrom" step="600"></label>
+        <label>끝 시간<input type="time" id="fTo" step="600"></label>
       </div>
       <button class="btn pri" type="submit" id="saveBtn">안 되는 날로 등록</button>
       <p class="hint">이름은 이 기기에 기억돼요. 등록한 내용은 이 사이트에 들어오는 모두에게 보여요.</p>
@@ -131,13 +136,12 @@ input,select{min-height:44px;padding:8px 12px;border:1px solid var(--line);borde
 // Firebase 콘솔 > 프로젝트 설정 > 내 앱(웹)에서 복사한 값으로 바꿔 넣으세요.
 // 비워 두면 '체험 모드'로 동작해요 (이 브라우저에만 저장, 다른 사람에게 안 보임).
 const firebaseConfig = {
-  apiKey: "AIzaSyA86u3mxhsaHMmM9i-cFqFQMm-4_Z0mBq4",
-  authDomain: "when-boss.firebaseapp.com",
-  projectId: "when-boss",
-  storageBucket: "when-boss.firebasestorage.app",
-  messagingSenderId: "22680693652",
-  appId: "1:22680693652:web:c7cb0407cd4cdc139ebd81",
-  measurementId: "G-20CZEJCB72"
+  apiKey: "",
+  authDomain: "",
+  projectId: "",
+  storageBucket: "",
+  messagingSenderId: "",
+  appId: ""
 };
 const COLLECTION = "events"; // 여러 모임이 같은 프로젝트를 쓰면 이름을 다르게 (예: "events_우리모임")
 // =========================
@@ -186,7 +190,7 @@ function renderSheet(){
   const [y,m,d]=openKey.split('-').map(Number);
   const dt=new Date(y,m-1,d);
   $('sheetTitle').textContent=`${m}월 ${d}일 (${'일월화수목금토'[dt.getDay()]})`;
-  const list=entries.filter(e=>e.date===openKey);
+  const list=entries.filter(e=>e.date===openKey).sort((x,y)=>(x.at||0)-(y.at||0));
   $('dayList').innerHTML=list.length?list.map(e=>`<div class="entry"><span class="dot" style="background:${colorOf(e.name)};margin-top:7px"></span><div><div class="who">${esc(e.name)} <span style="font-weight:400">· ${esc(e.slot||'하루 종일')}</span></div>${e.note?`<div class="what">${esc(e.note)}</div>`:''}</div>${(e.by===myId||e.name===(ls.get('calName')||''))?`<button class="btn warn x" data-del="${esc(e.id)}">삭제</button>`:''}</div>`).join(''):'<p class="empty">이 날 안 된다고 한 사람이 없어요.</p>';
 }
 
@@ -198,6 +202,7 @@ $('freeList').addEventListener('click',e=>{const b=e.target.closest('[data-k]');
 $('prev').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()-1,1);render()};
 $('next').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()+1,1);render()};
 $('todayBtn').onclick=()=>{view=new Date(now.getFullYear(),now.getMonth(),1);render()};
+$('fSlot').addEventListener('change',()=>{const c=$('fSlot').value==='custom';$('timeRow').hidden=!c;$('fFrom').required=c;$('fTo').required=c;if(c&&!$('fFrom').value)$('fFrom').focus()});
 $('closeBtn').onclick=closeDay;$('scrim').onclick=closeDay;
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDay()});
 
@@ -206,10 +211,17 @@ function setStatus(t,err){$('status').textContent=t;$('status').className=err?'e
 $('form').addEventListener('submit',async e=>{
   e.preventDefault();
   const name=$('fName').value.trim();if(!name||!openKey)return;
+  let slot=$('fSlot').value;
+  if(slot==='custom'){
+    const a=$('fFrom').value,b=$('fTo').value;
+    if(!a||!b){setStatus('시작 시간과 끝 시간을 모두 입력해 주세요.',true);(a?$('fTo'):$('fFrom')).focus();return}
+    if(b<=a){setStatus('끝 시간은 시작 시간보다 늦어야 해요.',true);$('fTo').focus();return}
+    slot=a+'~'+b;
+  }
   if(!db){setStatus('저장소에 연결되지 않아 등록할 수 없어요.',true);return}
   ls.set('calName',name);
   const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-  const rec={id,date:openKey,name,slot:$('fSlot').value,note:$('fNote').value.trim(),by:myId||'',at:Date.now()};
+  const rec={id,date:openKey,name,slot,note:$('fNote').value.trim(),by:myId||'',at:Date.now()};
   $('saveBtn').disabled=true;
   try{await db.set(id,rec);$('fNote').value='';setStatus('등록했어요. 다른 사람 화면에도 곧 보여요.')}
   catch(err){console.error(err);setStatus('등록하지 못했어요. Firebase 보안 규칙을 확인해 주세요.',true)}
